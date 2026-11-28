@@ -1,78 +1,69 @@
-name: Build Bondhu AI Android APK
+
+
+name: Build Bondhu AI APK
 
 on:
-  push:
-    branches: [ main, master ]
-  pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
 
 jobs:
-  build-apk:
+  build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Get Source Code
         uses: actions/checkout@v4
 
-      - name: Locate Android Gradle Project Directory
-        id: locate
+      - name: Find Android Project
+        id: project
+        shell: bash
         run: |
-          if [ -f "android-studio-project/settings.gradle.kts" ]; then
-            echo "dir=android-studio-project" >> "$GITHUB_OUTPUT"
-          elif [ -f "settings.gradle.kts" ] && [ -d "app" ]; then
-            echo "dir=." >> "$GITHUB_OUTPUT"
-          else
-            FOUND=$(find . -maxdepth 3 -name "settings.gradle.kts" -print -quit | xargs -r dirname)
-            if [ -z "$FOUND" ]; then
-              echo "ERROR: Android project (settings.gradle.kts) not found in repository."
-              exit 1
-            fi
-            echo "dir=$FOUND" >> "$GITHUB_OUTPUT"
+          echo "Searching for Android Gradle project..."
+
+          PROJECT_DIR=$(find . -type f \( \
+            -name "settings.gradle" -o \
+            -name "settings.gradle.kts" \
+          \) -not -path "*/.gradle/*" | head -n 1 | xargs -r dirname)
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: Android Gradle project not found."
+            echo "Repository file structure:"
+            find . -maxdepth 5 -type f | head -200
+            exit 1
           fi
 
-      - name: Set up JDK 17
+          echo "Found Android project: $PROJECT_DIR"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
+          distribution: temurin
           java-version: '17'
-          distribution: 'temurin'
-          cache: 'gradle'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Verify Gradle Wrapper Files
-        working-directory: ${{ steps.locate.outputs.dir }}
-        run: |
-          ls -la
-          if [ ! -f "gradlew" ]; then
-            echo "ERROR: gradlew missing in ${{ steps.locate.outputs.dir }}"
-            exit 1
-          fi
-          if [ ! -f "gradle/wrapper/gradle-wrapper.jar" ]; then
-            echo "ERROR: gradle/wrapper/gradle-wrapper.jar missing in ${{ steps.locate.outputs.dir }}"
-            exit 1
-          fi
-          sed -i 's/\r$//' gradlew
-          chmod +x gradlew
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Build Debug APK
-        working-directory: ${{ steps.locate.outputs.dir }}
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
-
-      - name: Verify APK Output
-        working-directory: ${{ steps.locate.outputs.dir }}
+        working-directory: ${{ steps.project.outputs.project_dir }}
+        shell: bash
         run: |
-          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          if [ ! -f "$APK_PATH" ]; then
-            echo "ERROR: APK not generated at $APK_PATH"
-            exit 1
+          if [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug
+          else
+            echo "Gradle wrapper missing. Using installed Gradle."
+            gradle assembleDebug
           fi
-          ls -lh "$APK_PATH"
 
-      - name: Upload Debug APK Artifact
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: bondhu-ai-debug-apk
-          path: ${{ steps.locate.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
+          name: Bondhu-AI-APK
+          path: '**/build/outputs/apk/debug/*.apk'
           if-no-files-found: error
