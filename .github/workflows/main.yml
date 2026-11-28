@@ -1,5 +1,4 @@
 
-
 name: Build Bondhu AI APK
 
 on:
@@ -19,32 +18,52 @@ jobs:
       - name: Get Source Code
         uses: actions/checkout@v4
 
-      - name: Find Android Project
-        id: project
-        shell: bash
-        run: |
-          echo "Searching for Android Gradle project..."
-
-          PROJECT_DIR=$(find . -type f \( \
-            -name "settings.gradle" -o \
-            -name "settings.gradle.kts" \
-          \) -not -path "*/.gradle/*" | head -n 1 | xargs -r dirname)
-
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "ERROR: Android Gradle project not found."
-            echo "Repository file structure:"
-            find . -maxdepth 5 -type f | head -200
-            exit 1
-          fi
-
-          echo "Found Android project: $PROJECT_DIR"
-          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Extract Android Project ZIP
+        shell: bash
+        run: |
+          set -e
+
+          ZIP_FILE=$(find . -maxdepth 3 -type f -name "*.zip" | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: Android ZIP file not found!"
+            exit 1
+          fi
+
+          echo "Found ZIP: $ZIP_FILE"
+
+          mkdir -p extracted-project
+          unzip -q "$ZIP_FILE" -d extracted-project
+
+          echo "ZIP extracted successfully."
+
+          echo "Extracted files:"
+          find extracted-project -maxdepth 4 -type f | head -200
+
+      - name: Find Android Project
+        id: project
+        shell: bash
+        run: |
+          set -e
+
+          PROJECT_DIR=$(find extracted-project -type f \
+            \( -name "settings.gradle" -o -name "settings.gradle.kts" \) \
+            | head -n 1 | xargs -r dirname)
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: No Android Gradle project found inside ZIP."
+            find extracted-project -maxdepth 6 -type f
+            exit 1
+          fi
+
+          echo "Android project found: $PROJECT_DIR"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -53,17 +72,20 @@ jobs:
         working-directory: ${{ steps.project.outputs.project_dir }}
         shell: bash
         run: |
+          set -e
+
           if [ -f "./gradlew" ]; then
             chmod +x ./gradlew
             ./gradlew assembleDebug
           else
-            echo "Gradle wrapper missing. Using installed Gradle."
-            gradle assembleDebug
+            echo "ERROR: Gradle Wrapper is missing inside Android project."
+            echo "Cannot safely determine the required Gradle version."
+            exit 1
           fi
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Bondhu-AI-APK
-          path: '**/build/outputs/apk/debug/*.apk'
+          path: extracted-project/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
